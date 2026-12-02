@@ -39,8 +39,12 @@ and no production qualification/provider gate is bypassed.
 `--messages-file path.json` accepts a non-empty UTF-8 JSON array of message
 objects with string `role` and `content` fields. On success it emits one JSON
 answer with `source` and provenance. Invalid or unreadable input exits with
-status 2 before the native model is invoked. It cannot be combined with
-`--learn`. For a dependency-free batch example, save this as `messages.json`:
+status 2 before the native model is invoked. If valid input needs native
+fallback but the runtime cannot answer or an approved checkpoint is missing
+or rejected, the command exits with status 1 and prints a short diagnostic
+to stderr; stdout is empty, with no fabricated JSON answer. It cannot be
+combined with `--learn`. For a dependency-free batch example, save this as
+`messages.json`:
 
 ```json
 [{"role":"user","content":"Mi chiamo Áda. Come mi chiamo?"}]

@@ -46,7 +46,7 @@ def load_current(root, record=None):
         step=record['completed_steps'];tag=record['checkpoint_release']
         index_name=f'AIRI_TRAINING_CHECKPOINT_{step:05d}.json'
         subprocess.run(['gh','release','download',tag,'--repo',REPOSITORY,'--pattern',index_name,
-                        '--dir',str(download),'--clobber'],check=True,timeout=120)
+                        '--dir',str(download),'--clobber'],check=True,timeout=120,capture_output=True)
         index=json.loads((download/index_name).read_text())
         if (index['fingerprint']!=record['fingerprint'] or index['completed_steps']!=step
                 or index['production_qualified'] is not False or index['live_promoted'] is not False):
@@ -57,7 +57,7 @@ def load_current(root, record=None):
             raise ValueError('one immutable native model archive required')
         item=items[0]
         subprocess.run(['gh','release','download',tag,'--repo',REPOSITORY,'--pattern',name,
-                        '--dir',str(download),'--clobber'],check=True,timeout=180)
+                        '--dir',str(download),'--clobber'],check=True,timeout=180,capture_output=True)
         archive=download/name
         if archive.stat().st_size!=item['bytes'] or sha256_file(archive)!=item['sha256']:
             raise ValueError('stable model archive integrity failed')

@@ -2,10 +2,15 @@
 import argparse
 import json
 import os
+import subprocess
 from pathlib import Path
 import sys
 
 from assistant import AiriAssistant
+
+
+class NativeRequestFailed(RuntimeError):
+    """Stable user-facing diagnostic for the CLI's approved native route."""
 
 
 class VerifiedNative:
@@ -18,17 +23,52 @@ class VerifiedNative:
         self.record = record
         self.runtime = None
 
+    def _load(self):
+        sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'transfer-training'))
+        from chat_current import load_current, validate_selected_model
+
+        if self.checkpoint is not None:
+            # Validate the approved record and file hashes even on a machine
+            # that does not have the optional native inference dependencies.
+            root = validate_selected_model(self.checkpoint, self.record)
+            from generalist_lm.runtime import GeneralistRuntime
+            self.runtime = GeneralistRuntime.from_checkpoint(root)
+        else:
+            self.runtime, self.record = load_current(self.cache)
+
     def __call__(self, messages):
         if self.runtime is None:
-            sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'transfer-training'))
-            from chat_current import load_current, validate_selected_model
-            if self.checkpoint is not None:
-                from generalist_lm.runtime import GeneralistRuntime
-                root = validate_selected_model(self.checkpoint, self.record)
-                self.runtime = GeneralistRuntime.from_checkpoint(root)
-            else:
-                self.runtime, self.record = load_current(self.cache)
-        return self.runtime.chat(messages, temperature=0, max_new_tokens=192)
+            try:
+                self._load()
+            except ImportError as error:
+                raise NativeRequestFailed(
+                    'native runtime dependencies are unavailable; check PYTHONPATH and Torch'
+                ) from error
+            except subprocess.SubprocessError as error:
+                raise NativeRequestFailed(
+                    'approved checkpoint download failed; check GitHub access and try again'
+                ) from error
+            except FileNotFoundError as error:
+                message = ('GitHub CLI (gh) was not found' if error.filename == 'gh'
+                           else 'an approved checkpoint file was not found')
+                raise NativeRequestFailed(message) from error
+            except OSError as error:
+                raise NativeRequestFailed('could not read or write approved checkpoint files') from error
+            except (ValueError, KeyError, TypeError, RecursionError) as error:
+                # The underlying error may contain a private path or response.
+                # Stop at the verification gate; never substitute other weights.
+                raise NativeRequestFailed(
+                    'approved checkpoint rejected: model record, provenance or file integrity check failed'
+                ) from error
+            except RuntimeError as error:
+                raise NativeRequestFailed('approved native runtime could not load the checkpoint') from error
+        try:
+            answer = self.runtime.chat(messages, temperature=0, max_new_tokens=192)
+            if not isinstance(answer, str):
+                raise TypeError('native chat must return text')
+        except (RuntimeError, ValueError, TypeError, KeyError, OSError) as error:
+            raise NativeRequestFailed('approved native runtime could not answer this request') from error
+        return answer
 
 
 def read_batch_messages(path):
@@ -86,7 +126,14 @@ def main():
             messages = read_batch_messages(a.messages_file)
         except ValueError as error:
             p.error(f'--messages-file: {error}')
-    record = json.loads(a.model_record.read_text()) if a.model_record else None
+    record = None
+    if a.model_record is not None:
+        try:
+            record = json.loads(a.model_record.read_text(encoding="utf-8"))
+            if not isinstance(record, dict):
+                raise ValueError('expected a JSON object')
+        except (OSError, ValueError, RecursionError):
+            p.error('--model-record: expected a readable UTF-8 JSON object')
     from learn import selected_bank,private_bank,learn_file
     if a.learn:
         bank=private_bank(a.skills)
@@ -114,7 +161,10 @@ def main():
         return assistant.respond(messages)
 
     if messages is not None:
-        result = respond(messages)
+        try:
+            result = respond(messages)
+        except NativeRequestFailed as error:
+            p.exit(1, f'{p.prog}: error: {error}\n')
         print(json.dumps(result, ensure_ascii=False))
         return
     print('Airi sperimentale — memoria, abilità apprese e modello nativo. /learn FILE, /reset, /exit')
@@ -148,7 +198,8 @@ def main():
             result = respond(history)
         except Exception as error:
             # No fabricated answer, no conversation files and no raw API stderr.
-            print(f'Modello non disponibile ({type(error).__name__}); la memoria della conversazione resta utilizzabile.', file=sys.stderr)
+            detail = str(error) if isinstance(error, NativeRequestFailed) else type(error).__name__
+            print(f'Modello non disponibile ({detail}); la memoria della conversazione resta utilizzabile.', file=sys.stderr)
             continue
         history.append({'role': 'assistant', 'content': result['answer']})
         label = {'bounded_context_memory':'memoria','learned_skill':'abilità appresa','native_model':'modello',

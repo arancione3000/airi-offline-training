@@ -1,9 +1,11 @@
 import contextlib
+import hashlib
 import io
 import json
 from pathlib import Path
 import subprocess
 import sys
+from types import SimpleNamespace
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -62,6 +64,119 @@ class ChatTests(unittest.TestCase):
                 chat.main()
         self.assertEqual(failure.exception.code, 2)
         private_bank.assert_not_called()
+
+    def test_valid_batch_without_native_dependency_returns_no_json_answer(self):
+        for failure, diagnostic in [
+            (ModuleNotFoundError('private import detail'), 'native runtime dependencies are unavailable'),
+            (subprocess.CalledProcessError(1, ['gh'], stderr='private gh diagnostics'),
+             'approved checkpoint download failed'),
+            (FileNotFoundError(2, 'missing private file', '/home/private/checkpoint'),
+             'an approved checkpoint file was not found'),
+        ]:
+            with self.subTest(diagnostic=diagnostic), tempfile.TemporaryDirectory() as directory:
+                path = Path(directory) / 'messages.json'
+                path.write_text('[{"role":"user","content":"Ciao!"}]', encoding='utf-8')
+                out, err = io.StringIO(), io.StringIO()
+                with patch.object(sys, 'argv', ['chat.py', '--messages-file', str(path), '--no-skills']), \
+                        patch.object(chat.VerifiedNative, '_load', side_effect=failure) as load, \
+                        contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+                    with self.assertRaises(SystemExit) as result:
+                        chat.main()
+                load.assert_called_once_with()
+                self.assertEqual(result.exception.code, 1)
+                self.assertEqual(out.getvalue(), '')
+                self.assertIn(diagnostic, err.getvalue())
+                self.assertNotIn('private', err.getvalue())
+                self.assertNotIn('Traceback', err.getvalue())
+
+    def test_valid_batch_with_verified_native_output_remains_single_json(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / 'messages.json'
+            path.write_text('[{"role":"user","content":"Ciao!"}]', encoding='utf-8')
+            out, err = io.StringIO(), io.StringIO()
+            def load(native):
+                native.runtime = SimpleNamespace(chat=lambda *args, **kwargs: 'Risposta nativa')
+            with patch.object(sys, 'argv', ['chat.py', '--messages-file', str(path), '--native-only']), \
+                    patch.object(chat.VerifiedNative, '_load', load), \
+                    contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+                chat.main()
+            self.assertEqual(json.loads(out.getvalue()),
+                             {'answer': 'Risposta nativa', 'source': 'native_model', 'provenance': None})
+            self.assertEqual(err.getvalue(), '')
+
+    def test_real_batch_cli_rejects_tampered_checkpoint_before_importing_runtime(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            messages = root / 'messages.json'
+            messages.write_text('[{"role":"user","content":"Ciao!"}]', encoding='utf-8')
+            (root / 'model').mkdir()
+            (root / 'model/model.pt').write_bytes(b'tampered weights')
+            digest = '0' * 64
+            record = root / 'AIRI_CURRENT.json'
+            record.write_text(json.dumps({
+                'schema': 1, 'model_id': 'airi-native', 'scope': 'verified offline champion',
+                'production_qualified': False, 'live_promoted': False, 'revision': 1,
+                'completed_steps': 1, 'checkpoint_release': 'airi-offline-test',
+                'weights_digest': digest, 'fingerprint': digest, 'parent_weights_digest': None,
+                'model_file_sha256': digest, 'model_files': {'model/model.pt': digest},
+            }), encoding='utf-8')
+            run = subprocess.run(
+                [sys.executable, str(ROOT / 'scripts/assistant-runtime/chat.py'),
+                 '--messages-file', str(messages), '--native-only', '--checkpoint', str(root),
+                 '--model-record', str(record)], capture_output=True, text=True, timeout=10)
+            self.assertEqual(run.returncode, 1)
+            self.assertEqual(run.stdout, '')
+            self.assertIn('file integrity check failed', run.stderr)
+            self.assertNotIn(str(root), run.stderr)
+            self.assertNotIn('Traceback', run.stderr)
+
+    def test_current_checkpoint_downloader_captures_cli_output(self):
+        transfer = str(ROOT / 'scripts/transfer-training')
+        with patch.object(sys, 'path', [transfer, *sys.path]):
+            import chat_current
+
+        weights = b'fixture weights only'
+        archive_bytes = b'fixture archive only'
+        sha = lambda data: hashlib.sha256(data).hexdigest()
+        record = {
+            'schema': 1, 'model_id': 'airi-native', 'scope': 'verified offline champion',
+            'production_qualified': False, 'live_promoted': False, 'revision': 1,
+            'completed_steps': 1, 'checkpoint_release': 'airi-offline-test',
+            'weights_digest': sha(weights), 'fingerprint': 'f' * 64, 'parent_weights_digest': None,
+            'model_file_sha256': sha(weights), 'model_files': {'model/model.pt': sha(weights)},
+        }
+        archive_name = 'AIRI_TRAINING_00001_MODEL.zip'
+        index = {
+            'fingerprint': record['fingerprint'], 'completed_steps': 1,
+            'production_qualified': False, 'live_promoted': False,
+            'archives': [{'name': archive_name, 'bytes': len(archive_bytes), 'sha256': sha(archive_bytes)}],
+        }
+
+        def download(command, **options):
+            directory = Path(command[command.index('--dir') + 1])
+            pattern = command[command.index('--pattern') + 1]
+            data = archive_bytes if pattern == archive_name else json.dumps(index).encode()
+            (directory / pattern).write_bytes(data)
+
+        def extract(_archive, directory):
+            target = directory / 'checkpoint/model/model.pt'
+            target.parent.mkdir(parents=True)
+            target.write_bytes(weights)
+
+        fake_runtime = object()
+        modules = {
+            'generalist_lm': SimpleNamespace(),
+            'generalist_lm.runtime': SimpleNamespace(
+                GeneralistRuntime=SimpleNamespace(from_checkpoint=lambda _path: fake_runtime)),
+            'session': SimpleNamespace(sha256_file=lambda path: sha(path.read_bytes()),
+                                       atomic_json=lambda path, value: path.write_text(json.dumps(value))),
+            'transport': SimpleNamespace(safe_extract=extract),
+        }
+        with tempfile.TemporaryDirectory() as directory, patch.dict(sys.modules, modules), \
+                patch.object(chat_current.subprocess, 'run', side_effect=download) as run:
+            self.assertEqual(chat_current.load_current(directory, record), (fake_runtime, record))
+        self.assertEqual(run.call_count, 2)
+        self.assertTrue(all(call.kwargs.get('capture_output') for call in run.call_args_list))
 
     def test_reset_drops_history_and_does_not_reuse_a_previous_name(self):
         seen=[]
