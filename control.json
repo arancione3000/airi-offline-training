@@ -2,12 +2,12 @@
   "authorization": "User explicitly requested indefinite native training; no assistant automation or external teacher.",
   "chunk_seconds": 180,
   "dispatch": {
-    "job_index": 2273,
-    "key": "8b466a7cb0be06099fa25c04b1527f7efb6bbb4972f05f42c3aceca558af9808",
+    "job_index": 2274,
+    "key": "49010b04d22928846c9afef2dcb7fc81db690a2ca755297b83df6f749ba1ea90",
     "request_attempts": 1,
-    "requested_at": 1796237317.2788596,
-    "run_id": 46944184748,
-    "source_release": "airi-offline-818218-46934097328-1-2"
+    "requested_at": 1796237741.6239536,
+    "run_id": null,
+    "source_release": "airi-offline-818380-46944184748-1-1"
   },
   "enabled": true,
   "fingerprint": "46b83b573d1a1259d92a1d6b074464109899332da3647fe76efa5a1b39ccad01",
