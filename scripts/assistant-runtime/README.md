@@ -96,7 +96,15 @@ python scripts/assistant-runtime/chat.py --learn /path/to/trusted-lessons.json
 python scripts/assistant-runtime/learn.py --watch /path/to/trusted-queue --interval 30
 ```
 
-Interactive chat also accepts `/learn /path/to/trusted-lessons.json`. A lesson has
+Interactive chat also accepts `/learn /path/to/trusted-lessons.json`. Lesson
+files must be local, non-symlink UTF-8 JSON files no larger than 512 KiB.
+One-shot learning rejects unreadable files, invalid JSON, and invalid queue
+shapes before initializing or updating a private bank (exit status 2,
+diagnostic on stderr). Individual lesson qualification works as before.
+Interactive chat stays open after a rejected file; the watcher can still
+process valid files in the same cycle.
+
+A lesson has
 `lesson_id`, `trusted: true`, `examples` and `qualification`; each row contains
 `messages` and `answer` (null for required abstention). Supply4–64 TRAIN examples,
 then at least8 positive and4 negative distinct qualification examples with new

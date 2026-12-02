@@ -134,10 +134,16 @@ def main():
                 raise ValueError('expected a JSON object')
         except (OSError, ValueError, RecursionError):
             p.error('--model-record: expected a readable UTF-8 JSON object')
-    from learn import selected_bank,private_bank,learn_file
+    from learn import LessonFileError, learn_lessons, private_bank, read_lesson_queue, selected_bank
     if a.learn:
-        bank=private_bank(a.skills)
-        print(json.dumps({'results':learn_file(a.learn,bank),'registry':bank.status()},ensure_ascii=False));return
+        try:
+            lessons = read_lesson_queue(a.learn)
+        except LessonFileError as error:
+            p.error(f'--learn: {error}')
+        bank = private_bank(a.skills)
+        print(json.dumps({'results': learn_lessons(lessons, bank),
+                          'registry': bank.status()}, ensure_ascii=False))
+        return
     native = VerifiedNative(cache=a.cache, checkpoint=a.checkpoint, record=record)
     bank=None if a.no_skills or a.native_only else selected_bank(a.skills)
     from flexible_skills import default_router
@@ -182,14 +188,17 @@ def main():
             continue
         if text.startswith('/learn '):
             try:
-                bank=private_bank(a.skills)
-                result=learn_file(Path(text[7:].strip()),bank)
+                lessons = read_lesson_queue(Path(text[7:].strip()))
+                bank = private_bank(a.skills)
+                result = learn_lessons(lessons, bank)
                 if not a.no_skills and not a.native_only:
                     assistant.skill_bank=bank
                     assistant.query_router=routes(bank)
                 print(json.dumps({'learning':result,'registry':bank.status()},ensure_ascii=False))
-            except (ValueError,OSError) as error:
-                print(f'Lezione rifiutata ({type(error).__name__}).',file=sys.stderr)
+            except LessonFileError as error:
+                print(f'Lezione rifiutata: {error}.', file=sys.stderr)
+            except (ValueError, OSError) as error:
+                print(f'Lezione rifiutata ({type(error).__name__}).', file=sys.stderr)
             continue
         if not text.strip():
             continue

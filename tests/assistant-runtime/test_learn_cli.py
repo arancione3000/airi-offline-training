@@ -34,6 +34,64 @@ class LearnCLITests(unittest.TestCase):
             self.assertEqual(json.loads(restarted.stdout)['answer'],lesson()['qualification'][0]['answer'])
             self.assertEqual(json.loads(restarted.stdout)['skill_revision'],bundled_revision+1)
 
+    def test_malformed_learning_inputs_do_not_initialize_the_private_bank(self):
+        commands = [('chat.py', '--learn'), ('learn.py', '--lessons')]
+        inputs = [
+            (b'{ invalid JSON', 'invalid lesson JSON'),
+            (bytes([255]), 'must be UTF-8'),
+            (b'{"lessons":[]}', 'queue of 1–32'),
+            (b' ' * (512 * 1024 + 1), 'exceeds 512 KiB'),
+            (None, 'expected an existing local lesson file'),
+        ]
+        for script, option in commands:
+            for content, diagnostic in inputs:
+                with self.subTest(script=script, diagnostic=diagnostic), tempfile.TemporaryDirectory() as directory:
+                    root = Path(directory)
+                    path = root / 'lesson.json'
+                    if content is not None:
+                        path.write_bytes(content)
+                    result = subprocess.run(
+                        [sys.executable, str(ROOT / 'scripts/assistant-runtime' / script), option, str(path)],
+                        env={**os.environ, 'HOME': directory}, capture_output=True, text=True, timeout=10)
+                    self.assertEqual(result.returncode, 2)
+                    self.assertEqual(result.stdout, '')
+                    self.assertIn(f'{option}:', result.stderr)
+                    self.assertIn(diagnostic, result.stderr)
+                    self.assertNotIn('Traceback', result.stderr)
+                    self.assertFalse((root / '.cache/airi').exists())
+
+    def test_interactive_failed_lesson_leaves_memory_working(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            path = root / 'lesson.json'
+            path.write_text('{ invalid JSON', encoding='utf-8')
+            result = subprocess.run(
+                [sys.executable, str(ROOT / 'scripts/assistant-runtime/chat.py'), '--no-skills'],
+                input=f'/learn {path}\nMi chiamo Áda. Come mi chiamo?\n/exit\n',
+                env={**os.environ, 'HOME': directory}, capture_output=True, text=True, timeout=10)
+            self.assertEqual(result.returncode, 0)
+            self.assertIn('Lezione rifiutata: invalid lesson JSON', result.stderr)
+            self.assertIn('Airi [memoria]: Áda', result.stdout)
+            self.assertFalse((root / '.cache/airi').exists())
+
+    def test_watcher_survives_too_deep_lesson_and_admits_valid_next_file(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            queue = root / 'queue'
+            queue.mkdir()
+            (queue / '01-deep.json').write_text('{"lesson":' + '[' * 20000 + '0' + ']' * 20000 + '}')
+            (queue / '02-valid.json').write_text(json.dumps(lesson()))
+            result = subprocess.run(
+                [sys.executable, str(ROOT / 'scripts/assistant-runtime/learn.py'), '--watch', str(queue),
+                 '--bank', str(root / 'bank.json'), '--cycles', '1'],
+                capture_output=True, text=True, check=True, timeout=10)
+            rejected, admitted = map(json.loads, result.stdout.splitlines())
+            self.assertEqual(rejected, {'file': '01-deep.json', 'action': 'rejected', 'reason': 'LessonFileError'})
+            self.assertEqual(admitted['file'], '02-valid.json')
+            self.assertEqual(admitted['results'][0]['action'], 'activated')
+            self.assertEqual(admitted['registry']['revision'], 1)
+            self.assertEqual(result.stderr, '')
+
     def test_watcher_learns_new_file_without_intervention_and_restarts_idempotently(self):
         with tempfile.TemporaryDirectory() as directory:
             root=Path(directory);queue=root/'queue';queue.mkdir();bank=root/'bank.json'

@@ -34,13 +34,40 @@ def selected_bank(path=None):
     return SkillBank(BUNDLED)
 
 
-def learn_file(path,bank):
-    path=Path(path)
-    if path.is_symlink() or not path.is_file() or path.stat().st_size>512*1024:raise RegistryError('invalid bounded lesson file')
-    raw=json.loads(path.read_text())
-    lessons=raw.get('lessons') if isinstance(raw,dict) else None
-    if lessons is None and isinstance(raw,dict):lessons=[raw.get('lesson',raw)]
-    if not isinstance(lessons,list) or not 1<=len(lessons)<=32:raise RegistryError('invalid lesson queue')
+class LessonFileError(RegistryError):
+    """The input could not be read as a bounded UTF-8 JSON lesson queue."""
+
+
+def read_lesson_queue(path):
+    path = Path(path)
+    try:
+        if path.is_symlink() or not path.is_file():
+            raise LessonFileError('expected an existing local lesson file (not a symlink)')
+        with path.open('rb') as stream:
+            content = stream.read(512 * 1024 + 1)
+    except OSError as error:
+        raise LessonFileError('could not read lesson file') from error
+    if len(content) > 512 * 1024:
+        raise LessonFileError('lesson file exceeds 512 KiB')
+    try:
+        raw = json.loads(content.decode('utf-8'))
+    except UnicodeError as error:
+        raise LessonFileError('lesson file must be UTF-8') from error
+    except json.JSONDecodeError as error:
+        raise LessonFileError(f'invalid lesson JSON at line {error.lineno}, column {error.colno}') from error
+    except RecursionError as error:
+        raise LessonFileError('lesson JSON is nested too deeply') from error
+    except ValueError as error:
+        raise LessonFileError('lesson JSON value exceeds decoder limits') from error
+    lessons = raw.get('lessons') if isinstance(raw, dict) else None
+    if lessons is None and isinstance(raw, dict):
+        lessons = [raw.get('lesson', raw)]
+    if not isinstance(lessons, list) or not 1 <= len(lessons) <= 32:
+        raise LessonFileError('expected one lesson or a queue of 1–32 lessons')
+    return lessons
+
+
+def learn_lessons(lessons, bank):
     results=[]
     for lesson in lessons:
         try:result=bank.learn(lesson)
@@ -48,6 +75,10 @@ def learn_file(path,bank):
             result={'action':'rejected','reason':type(error).__name__}
         results.append({'lesson_id':lesson.get('lesson_id') if isinstance(lesson,dict) else None,**result})
     return results
+
+
+def learn_file(path, bank):
+    return learn_lessons(read_lesson_queue(path), bank)
 
 
 def private_bank(path=None):
@@ -70,10 +101,17 @@ def main():
         print(json.dumps(selected_bank(a.bank).status()));return
     if bool(a.lessons)==bool(a.watch):p.error('choose --lessons or --watch')
     if not 1<=a.interval<=3600 or not 0<=a.cycles<=100000:p.error('invalid watcher bound')
-    bank=private_bank(a.bank)
     if a.lessons:
-        print(json.dumps({'results':learn_file(a.lessons,bank),'registry':bank.status()},ensure_ascii=False));return
+        try:
+            lessons = read_lesson_queue(a.lessons)
+        except LessonFileError as error:
+            p.error(f'--lessons: {error}')
+        bank = private_bank(a.bank)
+        print(json.dumps({'results': learn_lessons(lessons, bank),
+                          'registry': bank.status()}, ensure_ascii=False))
+        return
     if a.watch.is_symlink() or not a.watch.is_dir():p.error('trusted queue must be an existing directory')
+    bank = private_bank(a.bank)
     seen={};cycle=0;queue_health=None;refresh_stamp=None
     while True:
         if a.bank is None:
