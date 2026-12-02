@@ -25,6 +25,44 @@ class ChatTests(unittest.TestCase):
             self.assertEqual(value['source'],'bounded_context_memory')
             self.assertEqual(run.stderr,'')
 
+    def test_batch_cli_rejects_bad_inputs_before_native_fallback(self):
+        cases = [
+            (b'{"role":"user","content":"Ciao"}', 'non-empty JSON array'),
+            (b'[]', 'non-empty JSON array'),
+            (b'[{"role":"user","content":42}]', 'message 1'),
+            (b'[{"content":"Ciao"}]', 'message 1'),
+            (b'["not a message"]', 'message 1'),
+            (b'[{"role":"user","content":', 'invalid JSON at line 1'),
+            (bytes([255]), 'UTF-8'),
+            (None, 'could not read file'),
+        ]
+        with tempfile.TemporaryDirectory() as directory:
+            for content, diagnostic in cases:
+                with self.subTest(diagnostic=diagnostic, content=content):
+                    path = Path(directory) / 'messages.json'
+                    if content is None:
+                        path.unlink(missing_ok=True)
+                    else:
+                        path.write_bytes(content)
+                    run = subprocess.run(
+                        [sys.executable, str(ROOT / 'scripts/assistant-runtime/chat.py'),
+                         '--messages-file', str(path), '--native-only'],
+                        capture_output=True, text=True, timeout=10)
+                    self.assertEqual(run.returncode, 2)
+                    self.assertEqual(run.stdout, '')
+                    self.assertIn('--messages-file:', run.stderr)
+                    self.assertIn(diagnostic, run.stderr)
+                    self.assertNotIn('Traceback', run.stderr)
+
+    def test_batch_and_learning_modes_cannot_be_combined(self):
+        with patch.object(sys, 'argv', ['chat.py', '--messages-file', 'messages.json',
+                                        '--learn', 'lessons.json']), \
+                patch('learn.private_bank') as private_bank, contextlib.redirect_stderr(io.StringIO()):
+            with self.assertRaises(SystemExit) as failure:
+                chat.main()
+        self.assertEqual(failure.exception.code, 2)
+        private_bank.assert_not_called()
+
     def test_reset_drops_history_and_does_not_reuse_a_previous_name(self):
         seen=[]
         def native(_self,messages):

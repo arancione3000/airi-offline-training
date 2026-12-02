@@ -36,8 +36,22 @@ record for an unqualified candidate. The chosen model stays fixed for the proces
 restarting selects the then-current approved model. The model remains experimental,
 and no production qualification/provider gate is bypassed.
 
-`--messages-file path.json` consumes one JSON array and emits one JSON answer with
-`source` and provenance. `--native-only` bypasses memory and learned experts for a clearly labeled
+`--messages-file path.json` accepts a non-empty UTF-8 JSON array of message
+objects with string `role` and `content` fields. On success it emits one JSON
+answer with `source` and provenance. Invalid or unreadable input exits with
+status 2 before the native model is invoked. It cannot be combined with
+`--learn`. For a dependency-free batch example, save this as `messages.json`:
+
+```json
+[{"role":"user","content":"Mi chiamo Áda. Come mi chiamo?"}]
+```
+
+```sh
+python3 scripts/assistant-runtime/chat.py --messages-file messages.json --no-skills
+```
+
+Expect `"answer": "Áda"` and `"source": "bounded_context_memory"`.
+`--native-only` bypasses memory and learned experts for a clearly labeled
 measurement of the neural model alone. `AiriAssistant(native_chat).respond(messages)`
 provides the same composition API for callers; fallback receives the original
 conversation unchanged. Pass `skill_bank=SkillBank(path)` to enable learned symbolic

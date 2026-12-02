@@ -31,6 +31,28 @@ class VerifiedNative:
         return self.runtime.chat(messages, temperature=0, max_new_tokens=192)
 
 
+def read_batch_messages(path):
+    """Read the CLI's JSON conversation without touching native dependencies."""
+    try:
+        messages = json.loads(path.read_text(encoding="utf-8"))
+    except OSError as error:
+        raise ValueError(f'could not read file ({error.strerror})') from error
+    except UnicodeError as error:
+        raise ValueError('file must be encoded as UTF-8') from error
+    except json.JSONDecodeError as error:
+        raise ValueError(f'invalid JSON at line {error.lineno}, column {error.colno}') from error
+    except RecursionError as error:
+        raise ValueError('JSON is nested too deeply') from error
+    if not isinstance(messages, list) or not messages:
+        raise ValueError('expected a non-empty JSON array of messages')
+    for index, message in enumerate(messages, start=1):
+        if (not isinstance(message, dict)
+                or not isinstance(message.get('role'), str) or not message['role'].strip()
+                or not isinstance(message.get('content'), str)):
+            raise ValueError(f'message {index} must be an object with a non-empty string role and string content')
+    return messages
+
+
 def main():
     # Avoid CPU oversubscription on ordinary two-core offline runners; explicit
     # user environment settings remain authoritative and Torch is still lazy.
@@ -40,12 +62,13 @@ def main():
     p.add_argument('--cache', type=Path, default=Path('airi-current-cache'))
     p.add_argument('--checkpoint', type=Path, help='Local checkpoint parent; requires its approved model record')
     p.add_argument('--model-record', type=Path, help='Hash-bound AIRI_CURRENT.json for the local checkpoint')
-    p.add_argument('--messages-file', type=Path, help='One JSON array of conversation messages; emit one JSON answer')
-    p.add_argument('--native-only', action='store_true', help='Bypass contextual memory for an explicitly neural-only measurement')
+    mode = p.add_mutually_exclusive_group()
+    mode.add_argument('--messages-file', type=Path, help='One non-empty JSON array of messages; emit one JSON answer')
+    p.add_argument('--native-only', action='store_true', help='Bypass contextual memory and learned skills for a neural-only measurement')
     p.add_argument('--skills',type=Path,help='Persistent learned skill bank; default private bank or the bundled qualified bank')
     p.add_argument('--no-skills',action='store_true',help='Disable learned experts while keeping the stable memory/native assistant')
     p.add_argument('--no-paraphrases',action='store_true',help='Keep only exact expert questions and contextual memory')
-    p.add_argument('--learn',type=Path,help='Learn and qualify explicitly trusted labeled lessons, then exit')
+    mode.add_argument('--learn',type=Path,help='Learn and qualify explicitly trusted labeled lessons, then exit')
     p.add_argument('--procedures', type=Path, help='Open a verified procedural growth snapshot')
     p.add_argument('--procedure-reference', type=Path, help='Independent arithmetic reference manifest')
     p.add_argument('--procedure-reference-sha256', help='Trusted SHA-256 of the reference manifest')
@@ -57,6 +80,12 @@ def main():
         p.error('--procedures, --procedure-reference and --procedure-reference-sha256 are required together')
     if a.procedures and (a.native_only or a.no_skills or a.learn):
         p.error('--procedures requires skill routing during chat')
+    messages = None
+    if a.messages_file is not None:
+        try:
+            messages = read_batch_messages(a.messages_file)
+        except ValueError as error:
+            p.error(f'--messages-file: {error}')
     record = json.loads(a.model_record.read_text()) if a.model_record else None
     from learn import selected_bank,private_bank,learn_file
     if a.learn:
@@ -84,8 +113,7 @@ def main():
             return {'answer': native(messages), 'source': 'native_model', 'provenance': None}
         return assistant.respond(messages)
 
-    if a.messages_file:
-        messages = json.loads(a.messages_file.read_text())
+    if messages is not None:
         result = respond(messages)
         print(json.dumps(result, ensure_ascii=False))
         return
