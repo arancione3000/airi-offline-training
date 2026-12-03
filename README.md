@@ -10,15 +10,17 @@ workflows. The assistant demo does **not** train or download neural weights.
 From the repository root with Python 3:
 
 ```sh
-python3 scripts/assistant-runtime/chat.py --no-skills
+python3 scripts/assistant-runtime/chat.py --no-native
 ```
 
 At the prompt, enter `Mi chiamo Áda e vivo a Torino. Come mi chiamo?`.
 AIRI answers `Áda` from explicit conversation memory. Then ask
 `In quale città vivo?` to recall `Torino`. Use `/reset` to clear the
 conversation and `/exit` to leave. This example needs only Python's standard
-library. An unsupported request needs the native model; see the runtime guide
-for checkpoint, Torch and GitHub requirements.
+library and does not attempt to load or download a model. An unsupported
+request is reported without guessing. To enable native fallback, omit
+`--no-native` and see the runtime guide for checkpoint, Torch and GitHub
+requirements.
 
 | What you want to do | Where to start |
 | --- | --- |

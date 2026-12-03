@@ -104,7 +104,11 @@ def main():
     p.add_argument('--model-record', type=Path, help='Hash-bound AIRI_CURRENT.json for the local checkpoint')
     mode = p.add_mutually_exclusive_group()
     mode.add_argument('--messages-file', type=Path, help='One non-empty JSON array of messages; emit one JSON answer')
-    p.add_argument('--native-only', action='store_true', help='Bypass contextual memory and learned skills for a neural-only measurement')
+    routes_mode = p.add_mutually_exclusive_group()
+    routes_mode.add_argument('--native-only', action='store_true',
+                             help='Bypass memory and skills for a neural-only measurement')
+    routes_mode.add_argument('--no-native', action='store_true',
+                             help='Use only local memory and skills; abstain without loading native weights')
     p.add_argument('--skills',type=Path,help='Persistent learned skill bank; default private bank or the bundled qualified bank')
     p.add_argument('--no-skills',action='store_true',help='Disable learned experts while keeping the stable memory/native assistant')
     p.add_argument('--no-paraphrases',action='store_true',help='Keep only exact expert questions and contextual memory')
@@ -113,6 +117,8 @@ def main():
     p.add_argument('--procedure-reference', type=Path, help='Independent arithmetic reference manifest')
     p.add_argument('--procedure-reference-sha256', help='Trusted SHA-256 of the reference manifest')
     a = p.parse_args()
+    if a.no_native and (a.checkpoint is not None or a.model_record is not None):
+        p.error('--no-native does not accept a checkpoint or model record')
     if (a.checkpoint is None) != (a.model_record is None):
         p.error('--checkpoint and --model-record are required together')
     growth = (a.procedures, a.procedure_reference, a.procedure_reference_sha256)
@@ -144,7 +150,7 @@ def main():
         print(json.dumps({'results': learn_lessons(lessons, bank),
                           'registry': bank.status()}, ensure_ascii=False))
         return
-    native = VerifiedNative(cache=a.cache, checkpoint=a.checkpoint, record=record)
+    native = None if a.no_native else VerifiedNative(cache=a.cache, checkpoint=a.checkpoint, record=record)
     bank=None if a.no_skills or a.native_only else selected_bank(a.skills)
     from flexible_skills import default_router
     procedures = None
@@ -173,7 +179,9 @@ def main():
             p.exit(1, f'{p.prog}: error: {error}\n')
         print(json.dumps(result, ensure_ascii=False))
         return
-    print('Airi sperimentale — memoria, abilità apprese e modello nativo. /learn FILE, /reset, /exit')
+    mode_description = ('modello nativo disattivato' if a.no_native
+                        else 'memoria, abilità apprese e modello nativo')
+    print(f'Airi sperimentale — {mode_description}. /learn FILE, /reset, /exit')
     history = []
     while True:
         try:
@@ -210,10 +218,14 @@ def main():
             detail = str(error) if isinstance(error, NativeRequestFailed) else type(error).__name__
             print(f'Modello non disponibile ({detail}); la memoria della conversazione resta utilizzabile.', file=sys.stderr)
             continue
+        if result.get('component_error'):
+            print(result['component_error'], file=sys.stderr)
+        if result['source'] == 'abstained':
+            print('Airi [nessuna risposta]: la memoria e le abilità disponibili non rispondono a questa domanda.')
+            continue
         history.append({'role': 'assistant', 'content': result['answer']})
         label = {'bounded_context_memory':'memoria','learned_skill':'abilità appresa','native_model':'modello',
                  'certified_procedure':'procedura verificata','source_conflict':'chiarimento'}[result['source']]
-        if result.get('component_error'):print(result['component_error'],file=sys.stderr)
         print(f"Airi [{label}]: {result['answer']}")
 
 

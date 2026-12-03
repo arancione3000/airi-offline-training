@@ -17,7 +17,8 @@ class AiriAssistant:
         memory = resolve(messages)
         if memory is not None:
             return dict(memory)
-        component_error=None
+        component_error = None
+        fallback_note = '; using stable native fallback' if self.native_chat is not None else ''
         if self.skill_bank is not None:
             from skill_bank import RegistryError, _conflict_reply
             try:
@@ -28,17 +29,20 @@ class AiriAssistant:
                     return _conflict_reply()
                 if skill is not None:return skill
             except (RegistryError,OSError):
-                component_error='learned registry unavailable; using stable native fallback'
+                component_error = 'learned registry unavailable' + fallback_note
         if self.query_router is not None:
             from skill_bank import RegistryError
             try:
                 routed=self.query_router.predict(messages)
                 if routed is not None:return routed
             except (RegistryError,OSError):
-                component_error='learned question routing unavailable; using stable native fallback'
-        answer = self.native_chat(messages)
-        if not isinstance(answer, str):
-            raise TypeError('native chat must return text')
-        result={'answer': answer, 'source': 'native_model', 'provenance': None}
+                component_error = 'learned question routing unavailable' + fallback_note
+        if self.native_chat is None:
+            result = {'answer': None, 'source': 'abstained', 'provenance': None}
+        else:
+            answer = self.native_chat(messages)
+            if not isinstance(answer, str):
+                raise TypeError('native chat must return text')
+            result = {'answer': answer, 'source': 'native_model', 'provenance': None}
         if component_error:result['component_error']=component_error
         return result

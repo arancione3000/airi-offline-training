@@ -1,7 +1,7 @@
 # Airi: experimental composed assistant with persistent learned experts
 
 ```sh
-python scripts/assistant-runtime/chat.py
+python scripts/assistant-runtime/chat.py --no-native
 ```
 
 ```text
@@ -20,7 +20,11 @@ files and needs no model download. `/reset` clears the process conversation;
 history abstains in full; it is not silently cropped. This is contextual recall
 within the supplied history, not permanent profile storage or neural training.
 
-When memory cannot answer, the CLI lazily uses the original approved native loader.
+With `--no-native` the same CLI uses memory and installed skills only. A
+question outside their coverage produces an explicit abstention; it never
+imports the native runtime, downloads a checkpoint, or invokes native inference.
+Omit the flag to enable the original approved native fallback when memory and
+learned routes cannot answer.
 Use the same Python environment with Torch and the native `generalist_lm` package
 on `PYTHONPATH`, and authenticated `gh` access, as the existing `chat_current.py`.
 For example, with the existing project layout:
@@ -51,14 +55,17 @@ combined with `--learn`. For a dependency-free batch example, save this as
 ```
 
 ```sh
-python3 scripts/assistant-runtime/chat.py --messages-file messages.json --no-skills
+python3 scripts/assistant-runtime/chat.py --messages-file messages.json --no-native
 ```
 
 Expect `"answer": "Áda"` and `"source": "bounded_context_memory"`.
+An unsupported offline query is a successful, explicit abstention:
+`{"answer": null, "source": "abstained", "provenance": null}`.
 `--native-only` bypasses memory and learned experts for a clearly labeled
 measurement of the neural model alone. `AiriAssistant(native_chat).respond(messages)`
 provides the same composition API for callers; fallback receives the original
-conversation unchanged. Pass `skill_bank=SkillBank(path)` to enable learned symbolic
+conversation unchanged. Pass `None` instead of `native_chat` for the same
+no-native behavior. Pass `skill_bank=SkillBank(path)` to enable learned symbolic
 experts in this API. The chat CLI enables the qualified bundled bank by default.
 No neural candidate checkpoint is selected by this component.
 

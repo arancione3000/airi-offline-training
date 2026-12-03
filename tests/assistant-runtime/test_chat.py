@@ -2,6 +2,7 @@ import contextlib
 import hashlib
 import io
 import json
+import os
 from pathlib import Path
 import subprocess
 import sys
@@ -26,6 +27,56 @@ class ChatTests(unittest.TestCase):
             self.assertEqual(value['answer'],'Áda')
             self.assertEqual(value['source'],'bounded_context_memory')
             self.assertEqual(run.stderr,'')
+
+    def test_no_native_batch_abstains_without_constructing_the_native_loader(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / 'messages.json'
+            path.write_text('[{"role":"user","content":"Ciao. Come stai?"}]', encoding='utf-8')
+            output = io.StringIO()
+            with patch.object(sys, 'argv', ['chat.py', '--messages-file', str(path),
+                                            '--no-native', '--no-skills']), \
+                    patch.object(chat, 'VerifiedNative') as native, contextlib.redirect_stdout(output):
+                chat.main()
+            native.assert_not_called()
+            self.assertEqual(json.loads(output.getvalue()),
+                             {'answer': None, 'source': 'abstained', 'provenance': None})
+
+    def test_real_no_native_cli_preserves_memory_and_bundled_skills(self):
+        prompts = [
+            ([{'role': 'user', 'content': 'Mi chiamo Áda. Come mi chiamo?'}],
+             'Áda', 'bounded_context_memory'),
+            ([{'role': 'user', 'content': 'Il segnale acquisito è Abé42.'},
+              {'role': 'user', 'content': 'Come restituisci il segnale?'}], '24ébA', 'learned_skill'),
+            ([{'role': 'user', 'content': 'Ciao. Come stai?'}], None, 'abstained'),
+        ]
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / 'messages.json'
+            command = [sys.executable, str(ROOT / 'scripts/assistant-runtime/chat.py'), '--no-native']
+            for messages, answer, source in prompts:
+                with self.subTest(source=source):
+                    path.write_text(json.dumps(messages), encoding='utf-8')
+                    run = subprocess.run(command + ['--messages-file', str(path)],
+                                         env={**os.environ, 'HOME': directory}, capture_output=True,
+                                         text=True, check=True, timeout=10)
+                    result = json.loads(run.stdout)
+                    self.assertEqual((result['answer'], result['source']), (answer, source))
+                    self.assertEqual(run.stderr, '')
+            run = subprocess.run(command + ['--no-skills'],
+                                 input='Ciao. Come stai?\nMi chiamo Áda. Come mi chiamo?\n/exit\n',
+                                 env={**os.environ, 'HOME': directory}, capture_output=True,
+                                 text=True, check=True, timeout=10)
+            self.assertIn('Airi [nessuna risposta]', run.stdout)
+            self.assertIn('Airi [memoria]: Áda', run.stdout)
+            self.assertEqual(run.stderr, '')
+
+    def test_no_native_conflicts_are_configuration_errors(self):
+        for other in (['--native-only'], ['--checkpoint', '/not-used', '--model-record', '/not-used']):
+            with self.subTest(other=other), \
+                    patch.object(sys, 'argv', ['chat.py', '--no-native', *other]), \
+                    contextlib.redirect_stderr(io.StringIO()):
+                with self.assertRaises(SystemExit) as failure:
+                    chat.main()
+                self.assertEqual(failure.exception.code, 2)
 
     def test_batch_cli_rejects_bad_inputs_before_native_fallback(self):
         cases = [
