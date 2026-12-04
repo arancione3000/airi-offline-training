@@ -8,10 +8,13 @@
     ],
     "job_index": 2459,
     "key": "c9db079a4ad6c18b50a87fe1948adb54e7d1421c18d5500e6d0213c4df39d0a5",
+    "last_retry_attempt": 1,
     "network_failures": 1,
     "request_attempts": 1,
     "requested_at": 1796354882.8316422,
     "retry_not_before": 1796369183.00373,
+    "retry_requested_at": 1796369192.841491,
+    "retry_requests": 1,
     "run_id": 47259398660,
     "source_release": "airi-offline-847788-47258507804-1-1"
   },
