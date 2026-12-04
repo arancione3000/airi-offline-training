@@ -2,10 +2,16 @@
   "authorization": "User explicitly requested indefinite native training; no assistant automation or external teacher.",
   "chunk_seconds": 180,
   "dispatch": {
+    "failure_marker": [
+      47259398660,
+      1
+    ],
     "job_index": 2459,
     "key": "c9db079a4ad6c18b50a87fe1948adb54e7d1421c18d5500e6d0213c4df39d0a5",
+    "network_failures": 1,
     "request_attempts": 1,
     "requested_at": 1796354882.8316422,
+    "retry_not_before": 1796369183.00373,
     "run_id": 47259398660,
     "source_release": "airi-offline-847788-47258507804-1-1"
   },
